@@ -47,6 +47,34 @@ The counter cannot see every failure. If the UI freezes while `im.elf` stays ali
 
 `mlv2_sd_boot.log` gets one `<boot id> <OUTCOME>` line per event and survives a battery pull. A good start is `MLV2_SD_INSTALLED` and then `MLV2_SD_STRIKES_CLEARED`. At 8 KiB the worker cuts the log to its newest 4 KiB.
 
+## Install and uninstall
+
+`tools/research/a6400_sd_boot_install.py` works over the USB debugger. `--help` lists every option.
+
+This installer is reworked from the one used on the camera: its helpers are inlined and its closed modes are removed. It has not run against a camera in this form.
+
+| Mode             | What it does                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `dry-run`        | Checks a build and the install scripts. No camera.                                                                             |
+| `prep-card`      | Copies `MLV2.TAR` to a card and reads it back. No camera.                                                                      |
+| `backup-etc`     | Reads the `/etc` partition twice and writes a receipt. `install` needs that receipt.                                           |
+| `install`        | Installs the three companion files and the preload entry. `--inert` leaves the disable marker in place, so nothing starts yet. |
+| `uninstall`      | Puts the debugger's own preload line back, then removes the companion files.                                                   |
+| `repair-preload` | Puts the original `/etc/ld.so.preload`, saved by `install`, back over a damaged, empty or missing one.                         |
+
+The camera modes need `--transport debugger`, `--debugger-cmd` and three owner flags. Without `--yes` they print the plan and send nothing.
+
+Each run that writes holds a kernel lock on the camera until its last process ends, and a second run is refused meanwhile. Every file is read back before the run counts as done.
+
+| Exit | Meaning                                                                                      |
+| ---- | -------------------------------------------------------------------------------------------- |
+| 0    | Done, read back and closed on the camera.                                                    |
+| 2    | Refused, lock held, or only the plan was printed. Nothing in flash changed.                  |
+| 3    | Failed, and the camera's state is known.                                                     |
+| 4    | The camera's state is unknown, or the USB debugger may not start again. Leave the camera on. |
+
+After a 3 or 4 from a run that started its worker, do not restart the camera or pull the battery until `uninstall` has exited 0. If `uninstall` asks for it, run `repair-preload` first.
+
 ## Camera results
 
 One ILCE-6400 on FW 2.00, December 2026. Each row is a number of cold starts.
@@ -64,13 +92,14 @@ Those three starts ran the same worker code, hook, reader and small guard as thi
 
 ## Tests
 
-The tests run on the host. They start the real worker script against fake camera folders.
+The tests run on the host. They start the real worker and installer scripts against fake camera folders.
 
 ```sh
 python -m unittest \
   tools.native_camera.mlv2.test_mlv2_sd_boot_ilce6400_worker \
   tools.native_camera.mlv2.test_mlv2_sd_boot_hook \
-  tools.native_camera.mlv2.test_mlv2_sd_package_ilce6400
+  tools.native_camera.mlv2.test_mlv2_sd_package_ilce6400 \
+  tools.native_camera.mlv2.test_a6400_sd_boot_install
 ```
 
 `JointBuildTests` also runs the real build. It is skipped unless the ARM compiler and the inputs above are there.
